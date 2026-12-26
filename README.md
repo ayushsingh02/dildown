@@ -59,10 +59,15 @@ Cost: the actor charges per lookup. At the time of writing it's $0.0004 per requ
 
 ```bash
 npm install
-cp .env.example .env.local
 ```
 
-Open `.env.local` and paste your token after `APIFY_TOKEN=`. Then:
+Create a file named `.env.local` in the project root with your token:
+
+```
+APIFY_TOKEN=your_token_here
+```
+
+Then:
 
 ```bash
 npm run dev
