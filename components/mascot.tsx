@@ -1,9 +1,5 @@
 import {
-  ARM_WIDTH,
-  ARMS,
-  ARROW_HEAD,
-  ARROW_SHAFT,
-  CORAL,
+  CREAM,
   EYE_RADIUS,
   EYES,
   FEATURE_WIDTH,
@@ -11,11 +7,13 @@ import {
   GRIN,
   HAPPY_EYES,
   HEART,
+  heartTransform,
   INK,
   SMILE,
+  TILE_RADIUS,
 } from "@/lib/mascot-art";
 
-export type MascotMood = "idle" | "loading" | "success" | "error";
+export type MascotMood = "idle" | "success" | "error";
 
 type MascotProps = {
   mood?: MascotMood;
@@ -26,8 +24,7 @@ type MascotProps = {
 };
 
 const MOTION: Record<MascotMood, string> = {
-  idle: "",
-  loading: "motion-safe:animate-hop",
+  idle: "motion-safe:animate-wiggle",
   success: "motion-safe:animate-pop",
   error: "motion-safe:animate-wobble",
 };
@@ -35,11 +32,12 @@ const MOTION: Record<MascotMood, string> = {
 const line = {
   fill: "none",
   stroke: INK,
+  strokeWidth: FEATURE_WIDTH,
   strokeLinecap: "round",
   strokeLinejoin: "round",
 } as const;
 
-export function Mascot({ mood = "idle", size = 128, className, label }: MascotProps) {
+export function Mascot({ mood = "idle", size = 120, className, label }: MascotProps) {
   return (
     <svg
       viewBox="0 0 200 200"
@@ -52,20 +50,24 @@ export function Mascot({ mood = "idle", size = 128, className, label }: MascotPr
       focusable="false"
     >
       <g key={mood} className={`origin-center [transform-box:fill-box] ${MOTION[mood]}`}>
-        <path d={HEART} fill={CORAL} />
-        <path d={ARMS} {...line} strokeWidth={ARM_WIDTH} />
-        <rect {...ARROW_SHAFT} fill={INK} />
-        <path d={ARROW_HEAD} fill={INK} stroke={INK} strokeWidth={ARM_WIDTH} strokeLinejoin="round" />
+        <rect width="200" height="200" rx={TILE_RADIUS} fill={INK} />
+        <g transform={heartTransform(0.8)}>
+          <path d={HEART} fill={CREAM} />
 
-        {mood === "success" ? (
-          <path d={HAPPY_EYES} {...line} strokeWidth={FEATURE_WIDTH + 0.5} />
-        ) : (
-          EYES.map((eye) => <circle key={eye.cx} {...eye} r={EYE_RADIUS} fill={INK} />)
-        )}
-
-        {mood === "success" && <path d={GRIN} fill={INK} stroke={INK} strokeWidth={5} strokeLinejoin="round" />}
-        {mood === "error" && <path d={FROWN} {...line} strokeWidth={FEATURE_WIDTH} />}
-        {(mood === "idle" || mood === "loading") && <path d={SMILE} {...line} strokeWidth={FEATURE_WIDTH} />}
+          {mood === "success" ? (
+            <>
+              <path d={HAPPY_EYES} {...line} />
+              <path d={GRIN} fill={INK} stroke={INK} strokeWidth={8} strokeLinejoin="round" />
+            </>
+          ) : (
+            <>
+              {EYES.map((eye) => (
+                <circle key={eye.cx} {...eye} r={EYE_RADIUS} fill={INK} />
+              ))}
+              <path d={mood === "error" ? FROWN : SMILE} {...line} />
+            </>
+          )}
+        </g>
       </g>
     </svg>
   );

@@ -17,15 +17,15 @@ DilDown is not affiliated with Instagram or Meta.
 
 `instagram.com/share/…` links are rejected with a message asking for the full address. Private, deleted and expired content can't be downloaded.
 
-If a link has one photo or video, it downloads straight away. If it has several (a carousel or a highlight), DilDown shows them in a grid. Everything starts selected; tap to skip any, then one tap downloads the rest as separate files.
+Pasting a link looks it up straight away. A single photo or video shows as a preview; several (a carousel or a highlight) show as a grid where everything starts selected and you tap to skip any. The Download button stays grey until the preview is ready, then one tap downloads everything picked as separate files.
 
 ## How it works
 
-1. The browser checks the link and sends `POST /api/media` with `{ "url": "..." }`.
+1. When a valid link is pasted (or typing pauses), the browser sends `POST /api/media` with `{ "url": "..." }`.
 2. `app/api/media/route.ts` validates the link again (only `instagram.com`, `www.instagram.com` and `m.instagram.com`), rebuilds a clean Instagram URL from its ID, and calls the [Snapinsta Instagram Downloader API](https://console.apify.com/actors/1WIXAz3cnrzAfwN6P/input) on Apify with `APIFY_TOKEN`.
-3. It answers with a list of items. Each item has a download link and a preview link on this site (`/api/file?t=…`). The `t` value holds the media URL Apify returned, signed with a key derived from `APIFY_TOKEN` and valid for one hour.
+3. It answers with a list of items and keeps the answer for 10 minutes, so a repeat lookup of the same link skips Apify. Each item has a download link and a preview link on this site (`/api/file?t=…`). The `t` value holds the media URL Apify returned, signed with a key derived from `APIFY_TOKEN` and valid for one hour.
 4. `app/api/file/route.ts` checks the signature, fetches that media URL and streams it to the browser without holding it in memory. It never fetches a URL that wasn't signed by `/api/media`, and it only passes through real image and video types.
-5. The browser saves each file as `dildown-{id}.mp4` / `.jpg`, or `dildown-{id}-{n}.…` when there are several.
+5. Download opens each file link, so the browser's own download manager saves it with a progress bar. Files are named `dildown-{id}.mp4` / `.jpg`, or `dildown-{id}-{n}.…` when there are several; the extension follows the real file type.
 
 Errors come back as JSON with a code and a message the page shows:
 
@@ -88,15 +88,15 @@ Other scripts:
 app/
   api/media/route.ts      Looks up a link on Apify and returns signed item links
   api/file/route.ts       Streams one signed file or preview
-  layout.tsx              Metadata, font, footer
-  page.tsx                Main screen and "How it works"
+  layout.tsx              Metadata, font, footer with the Ayuma Studio logo
+  page.tsx                Main screen
   manifest.ts             Web app manifest
   robots.ts, sitemap.ts
   icon.svg, favicon.ico, apple-icon.png, opengraph-image.png
 components/
   downloader.tsx          Link form, states, downloading
   media-grid.tsx          Selectable grid for posts with several items
-  mascot.tsx              Heart mascot with idle, loading, success and error moods
+  mascot.tsx              Heart tile mascot with idle, loading, success and error moods
 lib/
   instagram.ts            Link validation, shared by browser and server
   media-token.ts          Signs and checks download links
@@ -106,6 +106,7 @@ lib/
   mascot-art.ts           Mascot shapes and colors
   site.ts                 Site URL, title and description
 public/icons/             192px, 512px and maskable 512px PNG icons
+public/brand/             Ayuma Studio logo
 scripts/generate-icons.ts Builds every icon from lib/mascot-art.ts
 ```
 

@@ -11,6 +11,26 @@ const API_TIMEOUT_MS = 45_000;
 const MAX_BODY_LENGTH = 4096;
 const MAX_ITEMS = 100;
 
+// Instances are reused between requests, so a repeat lookup of the same link skips the API.
+// Signed links last an hour, so cached ones still have at least 50 minutes left.
+const CACHE_TTL_MS = 10 * 60_000;
+const CACHE_MAX_ENTRIES = 500;
+const cache = new Map<string, { items: MediaItem[]; expires: number }>();
+
+function fromCache(url: string) {
+  const hit = cache.get(url);
+  if (!hit) return null;
+  if (hit.expires > Date.now()) return hit.items;
+  cache.delete(url);
+  return null;
+}
+
+function remember(url: string, items: MediaItem[]) {
+  cache.delete(url);
+  cache.set(url, { items, expires: Date.now() + CACHE_TTL_MS });
+  if (cache.size > CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+}
+
 type ApiError = { code?: unknown; message?: unknown; requestId?: unknown };
 type ApiMedia = { url?: unknown; thumbnail?: unknown; fileType?: unknown };
 type ApiResponse = { status?: unknown; media?: unknown; requestId?: unknown; error?: ApiError };
@@ -81,6 +101,9 @@ export async function POST(request: Request) {
   if (!parsed.ok) return errorResponse(parsed.reason === "share" ? "SHARE_LINK" : "INVALID_URL");
   const { slug, url } = parsed.link;
 
+  const hit = fromCache(url);
+  if (hit) return Response.json({ items: hit } satisfies MediaResponse, { headers: { "Cache-Control": "no-store" } });
+
   const token = process.env.APIFY_TOKEN;
   if (!token) {
     console.error("[media] APIFY_TOKEN is not set");
@@ -120,6 +143,6 @@ export async function POST(request: Request) {
     return errorResponse("NO_MEDIA");
   }
 
-  const response: MediaResponse = { items };
-  return Response.json(response, { headers: { "Cache-Control": "no-store" } });
+  remember(url, items);
+  return Response.json({ items } satisfies MediaResponse, { headers: { "Cache-Control": "no-store" } });
 }

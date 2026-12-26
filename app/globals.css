@@ -1,23 +1,39 @@
 @import "tailwindcss";
 
 @theme {
-  --color-cream: #fffaf7;
-  --color-ink: #1f1a1a;
-  --color-muted: #6f6464;
-  --color-coral: #ff5a5f;
+  --color-cream: #f3ede2;
+  --color-ink: #151413;
+  --color-muted: #625c53;
 
-  --animate-hop: hop 0.9s ease-in-out infinite;
+  --animate-wiggle: wiggle 3.2s ease-in-out infinite;
+  --animate-rise: rise 7s cubic-bezier(0.25, 0.8, 0.3, 1) forwards;
+  --animate-wave: wave 1.2s linear infinite;
   --animate-pop: pop 0.4s ease-out;
   --animate-wobble: wobble 0.45s ease-in-out;
   --animate-fade-in: fade-in 0.2s ease-out;
 
-  @keyframes hop {
+  @keyframes wiggle {
     0%,
     100% {
-      transform: translateY(0);
+      transform: rotate(-3deg);
     }
     50% {
-      transform: translateY(-6px);
+      transform: rotate(4deg);
+    }
+  }
+
+  @keyframes rise {
+    from {
+      transform: translateY(185px);
+    }
+    to {
+      transform: translateY(40px);
+    }
+  }
+
+  @keyframes wave {
+    to {
+      transform: translateX(100px);
     }
   }
 
@@ -55,13 +71,21 @@
 }
 
 @theme inline {
-  --font-sans: var(--font-nunito), ui-rounded, system-ui, sans-serif;
+  --font-sans: var(--font-bricolage), ui-rounded, system-ui, sans-serif;
+}
+
+@utility bg-dots {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--color-ink) 13%, transparent) 1.1px,
+    transparent 1.3px
+  );
+  background-size: 22px 22px;
 }
 
 @layer base {
   :focus-visible {
-    outline: 3px solid var(--color-coral);
-    outline-offset: 2px;
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
   }
 
   @media (prefers-reduced-motion: reduce) {

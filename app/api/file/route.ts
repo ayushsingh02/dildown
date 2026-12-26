@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { clientGone, errorResponse, isTimeout } from "@/lib/api";
-import { mimeForExtension, normalizeMime } from "@/lib/media";
+import { extensionForMime, mimeForExtension, normalizeMime } from "@/lib/media";
 import { verifyMediaToken } from "@/lib/media-token";
 
 export const maxDuration = 60;
@@ -66,9 +66,13 @@ export async function GET(request: NextRequest) {
     return errorResponse("SERVER_ERROR");
   }
 
+  // The real type wins over the guessed extension, so a WebP photo isn't saved as .jpg.
+  const ext = extensionForMime(contentType);
+  const filename = ext ? name.replace(/\.[a-z0-9]+$/i, `.${ext}`) : name;
+
   const headers = new Headers({
     "Content-Type": contentType,
-    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${name}"`,
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${filename}"`,
     "Cache-Control": inline ? "private, max-age=3600" : "private, no-store",
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "X-Content-Type-Options": "nosniff",

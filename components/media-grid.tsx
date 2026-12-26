@@ -10,6 +10,9 @@ type MediaGridProps = {
   disabled?: boolean;
 };
 
+// Picked tiles lean a little, like stickers on a page.
+const TILTS = ["-1.5deg", "1deg", "-0.5deg", "1.5deg", "-1deg", "0.5deg"];
+
 export function MediaGrid({ items, selected, onChange, disabled }: MediaGridProps) {
   const allSelected = selected.size === items.length;
 
@@ -24,28 +27,31 @@ export function MediaGrid({ items, selected, onChange, disabled }: MediaGridProp
   }
 
   return (
-    <fieldset disabled={disabled} className="mt-5 min-w-0 text-left">
+    <fieldset disabled={disabled} className="mt-4 min-w-0 text-left">
       <legend className="sr-only">Choose what to download</legend>
       <div className="flex items-center justify-between text-sm">
-        <span className="text-muted">
+        <span className="font-bold">
           {selected.size} of {items.length} selected
         </span>
         <button
           type="button"
           onClick={toggleAll}
-          className="rounded-md px-1 font-bold text-ink underline-offset-4 hover:underline"
+          className="min-h-11 rounded-md px-1 font-bold text-ink underline underline-offset-4"
         >
           {allSelected ? "Clear" : "Select all"}
         </button>
       </div>
 
-      <ul className="mt-3 grid grid-cols-3 gap-2">
+      <ul className="mt-1 grid grid-cols-3 gap-2">
         {items.map((item, index) => {
           const checked = selected.has(index);
           const label = `${item.type === "video" ? "Video" : "Photo"} ${index + 1}`;
           return (
             <li key={item.file}>
-              <label className="relative block aspect-square cursor-pointer overflow-hidden rounded-xl bg-ink/5 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-coral">
+              <label
+                style={{ rotate: checked ? TILTS[index % TILTS.length] : "0deg" }}
+                className="relative block aspect-square cursor-pointer overflow-hidden rounded-[14px] border-2 border-ink/25 bg-cream transition-[rotate,border-color] has-checked:border-ink has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink"
+              >
                 <input
                   type="checkbox"
                   checked={checked}
@@ -60,11 +66,11 @@ export function MediaGrid({ items, selected, onChange, disabled }: MediaGridProp
                     fill
                     unoptimized
                     sizes="160px"
-                    className="object-cover opacity-40 transition-opacity peer-checked:opacity-100"
+                    className="object-cover opacity-30 transition-opacity peer-checked:opacity-100"
                   />
                 )}
                 {item.type === "video" && (
-                  <span className="absolute bottom-1.5 left-1.5 grid size-6 place-items-center rounded-full bg-ink/80 text-cream">
+                  <span className="absolute bottom-1.5 left-1.5 grid size-6 place-items-center rounded-full border-2 border-white bg-ink text-white">
                     <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden="true">
                       <path d="M3 1.5v9l7.5-4.5z" fill="currentColor" />
                     </svg>
@@ -72,7 +78,7 @@ export function MediaGrid({ items, selected, onChange, disabled }: MediaGridProp
                 )}
                 <span
                   aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full border-2 border-cream bg-ink/20 text-cream peer-checked:border-ink peer-checked:bg-ink"
+                  className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full border-2 border-ink/40 bg-white text-white peer-checked:border-white peer-checked:bg-ink"
                 >
                   {checked && (
                     <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">

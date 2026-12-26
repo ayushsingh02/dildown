@@ -7,4 +7,4 @@ export const siteName = "DilDown";
 export const siteTitle = "DilDown - Reel Downloader by Ayuma Studio";
 export const siteDescription =
   "Download photos and videos from public Instagram posts, reels and stories. Paste a link and save. Free, with no sign-up.";
-export const brandColor = "#FFFAF7";
+export const brandColor = "#F3EDE2";

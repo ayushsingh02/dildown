@@ -1,26 +1,14 @@
 import { Downloader } from "@/components/downloader";
 
-const STEPS = [
-  "Copy the link to a public post, reel or story.",
-  "Paste it above and tap Download.",
-  "If there are several photos or videos, pick the ones you want.",
-];
-
 export default function Home() {
   return (
-    <main className="mx-auto w-full max-w-[480px] flex-1 px-6 pt-14 pb-16 sm:pt-24">
+    <main className="mx-auto w-full max-w-[560px] flex-1 px-5 pt-24 pb-20 sm:px-6 sm:pt-32">
       <Downloader />
 
-      <section aria-labelledby="how-it-works" className="mt-14 text-center">
-        <h2 id="how-it-works" className="text-base font-bold">
-          How it works
-        </h2>
-        <ol className="mt-3 list-inside list-decimal space-y-1.5 text-muted">
-          {STEPS.map((step) => (
-            <li key={step}>{step}</li>
-          ))}
-        </ol>
-      </section>
+      <p className="mt-16 text-center text-2xl leading-snug font-extrabold tracking-[-0.03em] text-balance sm:-mx-12 sm:text-[1.75rem]">
+        Paste the link and <span className="inline-block -rotate-2 rounded-lg bg-ink px-2 text-cream">keep yours</span>{" "}
+        forever.
+      </p>
     </main>
   );
 }

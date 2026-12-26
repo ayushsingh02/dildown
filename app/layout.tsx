@@ -1,11 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Nunito } from "next/font/google";
+import { Bricolage_Grotesque } from "next/font/google";
+import Image from "next/image";
+import ayumaLogo from "@/public/brand/ayuma-studio.png";
 import { brandColor, siteDescription, siteName, siteTitle, siteUrl } from "@/lib/site";
 import "./globals.css";
 
-const nunito = Nunito({
+const bricolage = Bricolage_Grotesque({
   subsets: ["latin"],
-  variable: "--font-nunito",
+  axes: ["opsz"],
+  variable: "--font-bricolage",
 });
 
 export const metadata: Metadata = {
@@ -37,12 +40,12 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${nunito.variable} h-full`}>
-      <body className="flex min-h-full flex-col bg-cream font-sans text-ink antialiased">
+    <html lang="en" className={`${bricolage.variable} h-full`}>
+      <body className="flex min-h-full flex-col bg-cream bg-dots font-sans text-ink antialiased">
         {children}
-        <footer className="mx-auto w-full max-w-[480px] px-6 pb-10 text-center text-xs leading-relaxed text-muted">
-          <p className="font-bold">DilDown - By Ayuma Studio</p>
-          <p className="mt-1">
+        <footer className="mx-auto flex w-full max-w-[560px] flex-col items-center px-6 pt-4 pb-10 text-center">
+          <Image src={ayumaLogo} alt="Ayuma Studio" className="h-8 w-auto" />
+          <p className="mt-4 text-xs leading-relaxed text-balance text-muted">
             Not affiliated with Instagram or Meta. Only download videos you own or have permission to use.
           </p>
         </footer>

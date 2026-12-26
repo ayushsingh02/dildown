@@ -1,32 +1,36 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { HeartLoader } from "@/components/heart-loader";
 import { Mascot, type MascotMood } from "@/components/mascot";
 import { MediaGrid } from "@/components/media-grid";
+import { MediaPreview } from "@/components/media-preview";
 import { ERRORS, type ErrorBody } from "@/lib/errors";
 import { parseInstagramUrl } from "@/lib/instagram";
-import { extensionForMime, type MediaItem, type MediaResponse } from "@/lib/media";
+import type { MediaItem, MediaResponse } from "@/lib/media";
 
-type Busy = "lookup" | "save" | null;
+type Phase = "idle" | "loading" | "ready" | "error";
 
 const COPY = {
-  empty: "Paste a link first.",
-  lookup: "Looking up your link…",
-  found: (count: number) => `Found ${count} items. Tap any you want to skip.`,
-  savingOne: "Saving the file…",
-  savingMany: (current: number, total: number) =>
-    `Saving ${current} of ${total}… If your browser asks, allow multiple downloads.`,
-  doneOne: "Done. It's in your downloads.",
-  doneMany: (count: number) => `Done. ${count} files are in your downloads.`,
-  partial: (saved: number, total: number) => `Saved ${saved} of ${total}. Try the rest again.`,
+  lookup: "Getting your preview…",
+  readyOne: "Ready. Tap Download.",
+  readyMany: (count: number) => `Found ${count} items. Tap any you want to skip.`,
+  startedOne: "Downloading. Check your browser's downloads.",
+  startedMany: (count: number) => `Started ${count} downloads. If your browser asks, allow multiple downloads.`,
   offline: "Couldn't connect. Check your internet and try again.",
-  interrupted: "The download stopped partway. Please try again.",
   clipboardBlocked: "Couldn't read your clipboard. Paste the link into the box instead.",
   clipboardEmpty: "Your clipboard is empty. Copy a link first.",
 };
 
-// Gives the browser a moment between files when saving several in a row.
-const SAVE_GAP_MS = 400;
+// Typed links wait for a pause; pasted links are looked up straight away.
+const TYPING_DELAY_MS = 500;
+const INVALID_DELAY_MS = 900;
+// Gives the browser a moment between files when starting several downloads.
+const SAVE_GAP_MS = 500;
+// Download links are signed for an hour; anything older than this is looked up again first.
+const FRESH_FOR_MS = 40 * 60_000;
+
+const lookups = new Map<string, { items: MediaItem[]; at: number }>();
 
 async function readErrorMessage(res: Response) {
   const data = (await res.json().catch(() => null)) as Partial<ErrorBody> | null;
@@ -37,169 +41,203 @@ async function readErrorMessage(res: Response) {
   return ERRORS.SERVER_ERROR.message;
 }
 
-function withExtension(name: string, mime: string) {
-  const ext = extensionForMime(mime);
-  return ext ? name.replace(/\.[a-z0-9]+$/i, `.${ext}`) : name;
-}
-
-function saveFile(blob: Blob, filename: string) {
-  const href = URL.createObjectURL(blob);
+// The file route sends the file as an attachment, so the browser's own download manager streams it to disk.
+function startDownload(href: string) {
   const link = document.createElement("a");
   link.href = href;
-  link.download = filename;
+  link.download = "";
   document.body.append(link);
   link.click();
   link.remove();
-  // Revoking straight away can cancel the save in Safari.
-  setTimeout(() => URL.revokeObjectURL(href), 30_000);
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function Downloader() {
   const [url, setUrl] = useState("");
-  const [status, setStatus] = useState<MascotMood>("idle");
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [mood, setMood] = useState<MascotMood>("idle");
   const [message, setMessage] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const [busy, setBusy] = useState<Busy>(null);
+  const [saving, setSaving] = useState(false);
   const [items, setItems] = useState<MediaItem[] | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const inputRef = useRef<HTMLInputElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const requestRef = useRef<AbortController>(null);
+  const pastedRef = useRef(false);
   const inputId = useId();
   const messageId = useId();
 
-  function show(next: MascotMood, text: string) {
-    setStatus(next);
-    setMessage(text);
+  useEffect(
+    () => () => {
+      clearTimeout(timerRef.current);
+      requestRef.current?.abort();
+    },
+    [],
+  );
+
+  function show(next: { phase: Phase; mood?: MascotMood; message?: string; invalid?: boolean }) {
+    setPhase(next.phase);
+    setMood(next.mood ?? "idle");
+    setMessage(next.message ?? "");
+    setInvalid(next.invalid ?? false);
   }
 
-  function updateUrl(value: string) {
-    setUrl(value);
-    setInvalid(false);
+  function showItems(list: MediaItem[]) {
+    setItems(list);
+    setSelected(new Set(list.map((_, index) => index)));
+    show({ phase: "ready", message: list.length > 1 ? COPY.readyMany(list.length) : COPY.readyOne });
+  }
+
+  function fail(text: string, badInput = false) {
     setItems(null);
-    show("idle", "");
+    show({ phase: badInput ? "idle" : "error", mood: "error", message: text, invalid: badInput });
+  }
+
+  async function lookup(link: string): Promise<MediaItem[] | null> {
+    const cached = lookups.get(link);
+    if (cached && Date.now() - cached.at < FRESH_FOR_MS) {
+      showItems(cached.items);
+      return cached.items;
+    }
+
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
+    const isCurrent = () => requestRef.current === request && !request.signal.aborted;
+
+    setItems(null);
+    show({ phase: "loading", message: COPY.lookup });
+
+    try {
+      const res = await fetch("/api/media", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: link }),
+        signal: request.signal,
+      });
+      if (!res.ok) {
+        const text = await readErrorMessage(res);
+        if (isCurrent()) fail(text);
+        return null;
+      }
+      const data: MediaResponse = await res.json();
+      lookups.set(link, { items: data.items, at: Date.now() });
+      if (!isCurrent()) return null;
+      showItems(data.items);
+      return data.items;
+    } catch {
+      if (isCurrent()) fail(COPY.offline);
+      return null;
+    }
+  }
+
+  function check(value: string, delay: number) {
+    clearTimeout(timerRef.current);
+    requestRef.current?.abort();
+    setItems(null);
+    show({ phase: "idle" });
+
+    const trimmed = value.trim();
+    if (!trimmed) return;
+
+    const parsed = parseInstagramUrl(trimmed);
+    if (parsed.ok) {
+      timerRef.current = setTimeout(() => void lookup(parsed.link.url), delay);
+    } else {
+      const code = parsed.reason === "share" ? "SHARE_LINK" : "INVALID_URL";
+      timerRef.current = setTimeout(() => fail(ERRORS[code].message, true), delay && INVALID_DELAY_MS);
+    }
+  }
+
+  function updateUrl(value: string, immediate = false) {
+    setUrl(value);
+    check(value, immediate ? 0 : TYPING_DELAY_MS);
   }
 
   async function handlePaste() {
     try {
       const text = (await navigator.clipboard.readText()).trim();
       if (text) {
-        updateUrl(text);
+        updateUrl(text, true);
       } else {
-        show("idle", COPY.clipboardEmpty);
+        show({ phase: "idle", message: COPY.clipboardEmpty });
       }
     } catch {
-      show("idle", COPY.clipboardBlocked);
+      show({ phase: "idle", message: COPY.clipboardBlocked });
       inputRef.current?.focus();
+    }
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // Enter skips the typing pause instead of waiting for it.
+    if (event.key === "Enter" && phase === "idle") {
+      event.preventDefault();
+      check(url, 0);
     }
   }
 
   async function save(list: MediaItem[]) {
-    setBusy("save");
-    let saved = 0;
-    let lastError = COPY.interrupted;
-
+    setSaving(true);
     for (const [index, item] of list.entries()) {
-      show("loading", list.length > 1 ? COPY.savingMany(index + 1, list.length) : COPY.savingOne);
-      try {
-        const res = await fetch(item.file);
-        if (!res.ok) {
-          lastError = await readErrorMessage(res);
-          continue;
-        }
-        const blob = await res.blob();
-        if (blob.size === 0) throw new Error("Empty file");
-        saveFile(blob, withExtension(item.name, blob.type));
-        saved++;
-        if (index < list.length - 1) await wait(SAVE_GAP_MS);
-      } catch {
-        lastError = COPY.interrupted;
-      }
+      startDownload(item.file);
+      if (index < list.length - 1) await wait(SAVE_GAP_MS);
     }
-
-    setBusy(null);
-    if (saved === list.length) {
-      show("success", list.length > 1 ? COPY.doneMany(saved) : COPY.doneOne);
-    } else {
-      show("error", saved === 0 ? lastError : COPY.partial(saved, list.length));
-    }
-  }
-
-  async function lookup() {
-    const parsed = parseInstagramUrl(url);
-    if (!parsed.ok) {
-      setInvalid(true);
-      const code = parsed.reason === "share" ? "SHARE_LINK" : "INVALID_URL";
-      show("error", url.trim() ? ERRORS[code].message : COPY.empty);
-      inputRef.current?.focus();
-      return;
-    }
-
-    setInvalid(false);
-    setBusy("lookup");
-    show("loading", COPY.lookup);
-
-    let data: MediaResponse;
-    try {
-      const res = await fetch("/api/media", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: parsed.link.url }),
-      });
-      if (!res.ok) {
-        setBusy(null);
-        show("error", await readErrorMessage(res));
-        return;
-      }
-      data = await res.json();
-    } catch {
-      setBusy(null);
-      show("error", COPY.offline);
-      return;
-    }
-
-    if (data.items.length === 1) {
-      await save(data.items);
-      return;
-    }
-
-    setItems(data.items);
-    setSelected(new Set(data.items.map((_, index) => index)));
-    setBusy(null);
-    show("idle", COPY.found(data.items.length));
+    setSaving(false);
+    show({
+      phase: "ready",
+      mood: "success",
+      message: list.length > 1 ? COPY.startedMany(list.length) : COPY.startedOne,
+    });
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
-    if (items) {
-      await save(items.filter((_, index) => selected.has(index)));
-    } else {
-      await lookup();
+    if (phase === "loading" || saving) return;
+
+    const parsed = parseInstagramUrl(url);
+    if (!parsed.ok) return;
+    const link = parsed.link.url;
+
+    if (phase === "error" || !items) {
+      await lookup(link);
+      return;
     }
+
+    const chosen = new Set(selected);
+    const cached = lookups.get(link);
+    const list = cached && Date.now() - cached.at < FRESH_FOR_MS ? items : await lookup(link);
+    if (list) await save(list.filter((_, index) => chosen.has(index)));
   }
 
-  const buttonLabel =
-    busy === "lookup"
-      ? "Looking up…"
-      : busy === "save"
-        ? "Downloading…"
-        : items && selected.size > 0
-          ? `Download ${selected.size} ${selected.size === 1 ? "item" : "items"}`
-          : "Download";
+  const ready = phase === "ready" && items !== null && selected.size > 0;
+  const canSubmit = !saving && (ready || phase === "error");
+  const buttonLabel = saving
+    ? "Starting…"
+    : phase === "error"
+      ? "Try again"
+      : items && items.length > 1 && selected.size > 0
+        ? `Download ${selected.size} ${selected.size === 1 ? "item" : "items"}`
+        : "Download";
 
   return (
-    <div className="flex flex-col items-center text-center">
-      <Mascot mood={status} size={136} />
-      <h1 className="mt-4 text-4xl font-extrabold tracking-tight">DilDown</h1>
-      <p className="mt-1 text-xs font-semibold text-muted">By Ayuma Studio</p>
-      <p className="mt-5 text-lg text-muted">Save posts, reels and stories.</p>
+    <section className="relative rounded-[32px] border-2 border-ink bg-white px-5 pt-20 pb-7 text-center shadow-[8px_8px_0_var(--color-ink)] sm:px-10 sm:pb-10">
+      <div className="absolute -top-16 left-1/2 -translate-x-1/2 -rotate-6">
+        <Mascot mood={mood} size={120} />
+      </div>
 
-      <form onSubmit={handleSubmit} noValidate className="mt-10 w-full">
+      <h1 className="text-[clamp(3rem,15vw,4.5rem)] leading-none font-extrabold tracking-[-0.045em]">DilDown</h1>
+      <p className="mt-3.5 inline-block -rotate-3 rounded-full bg-ink px-3 py-1.5 text-xs font-bold tracking-[0.06em] text-cream uppercase">
+        By Ayuma Studio
+      </p>
+      <p className="mt-5 text-xl font-medium">Save posts, reels and stories.</p>
+
+      <form onSubmit={handleSubmit} noValidate className="mt-8">
         <label htmlFor={inputId} className="sr-only">
           Instagram link
         </label>
-        <div className="relative">
+        <div className="flex h-15 items-center gap-2 rounded-[18px] border-2 border-ink bg-white pr-2 pl-4 has-focus-visible:outline-3 has-focus-visible:outline-offset-3 has-focus-visible:outline-ink">
           <input
             ref={inputRef}
             id={inputId}
@@ -213,42 +251,59 @@ export function Downloader() {
             enterKeyHint="go"
             placeholder="Paste an Instagram link"
             value={url}
-            onChange={(event) => updateUrl(event.target.value)}
-            readOnly={busy !== null}
+            onPaste={() => {
+              pastedRef.current = true;
+            }}
+            onChange={(event) => {
+              updateUrl(event.target.value, pastedRef.current);
+              pastedRef.current = false;
+            }}
+            onKeyDown={handleKeyDown}
+            readOnly={saving}
             aria-invalid={invalid}
             aria-describedby={messageId}
-            className="h-14 w-full rounded-2xl border border-ink/15 bg-white pr-24 pl-4 text-base text-ink transition-colors placeholder:text-muted focus:border-ink aria-invalid:border-ink"
+            className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-medium text-ink outline-none placeholder:text-muted"
           />
           <button
             type="button"
             onClick={handlePaste}
-            disabled={busy !== null}
-            className="absolute top-1/2 right-2 h-10 -translate-y-1/2 rounded-xl bg-ink/5 px-4 text-sm font-bold text-ink transition-colors hover:bg-ink/10 disabled:opacity-50"
+            disabled={saving}
+            className="h-11 shrink-0 rounded-xl border-2 border-ink bg-cream px-3.5 text-sm font-bold text-ink transition-transform hover:-rotate-2 active:scale-95 disabled:opacity-50"
           >
             Paste
           </button>
         </div>
 
-        {items && (
-          <MediaGrid items={items} selected={selected} onChange={setSelected} disabled={busy !== null} />
+        {phase === "loading" && (
+          <div className="mt-6 flex justify-center">
+            <HeartLoader />
+          </div>
+        )}
+        {phase === "ready" && items?.length === 1 && <MediaPreview item={items[0]} />}
+        {phase === "ready" && items && items.length > 1 && (
+          <MediaGrid items={items} selected={selected} onChange={setSelected} disabled={saving} />
         )}
 
         <button
           type="submit"
-          disabled={busy !== null || (items !== null && selected.size === 0)}
-          className={`${items ? "mt-5" : "mt-3"} h-14 w-full rounded-2xl bg-coral text-base font-extrabold text-ink transition hover:brightness-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-80`}
+          disabled={!canSubmit}
+          className={`${phase === "idle" ? "mt-3" : "mt-6"} h-15 w-full rounded-[18px] text-lg font-extrabold tracking-[-0.01em] transition ${
+            canSubmit
+              ? "bg-ink text-white hover:-translate-y-0.5 active:translate-y-0"
+              : "cursor-not-allowed bg-ink/15 text-ink/45"
+          }`}
         >
           {buttonLabel}
         </button>
 
-        <p id={messageId} role="status" className="mt-4 min-h-10 text-sm text-ink">
+        <p id={messageId} role="status" className="text-sm text-pretty">
           {message && (
-            <span key={message} className="inline-block motion-safe:animate-fade-in">
+            <span key={message} className="mt-4 inline-block motion-safe:animate-fade-in">
               {message}
             </span>
           )}
         </p>
       </form>
-    </div>
+    </section>
   );
 }
