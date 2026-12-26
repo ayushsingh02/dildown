@@ -1,0 +1,125 @@
+import { clientGone, errorResponse, isTimeout, toHttpsUrl } from "@/lib/api";
+import type { ErrorCode } from "@/lib/errors";
+import { parseInstagramUrl } from "@/lib/instagram";
+import { extensionForMime, type MediaItem, type MediaResponse, type MediaType } from "@/lib/media";
+import { signMediaToken } from "@/lib/media-token";
+
+export const maxDuration = 60;
+
+const API_URL = "https://snapinsta--instagram-downloader-api.apify.actor/api/download";
+const API_TIMEOUT_MS = 45_000;
+const MAX_BODY_LENGTH = 4096;
+const MAX_ITEMS = 100;
+
+type ApiError = { code?: unknown; message?: unknown; requestId?: unknown };
+type ApiMedia = { url?: unknown; thumbnail?: unknown; fileType?: unknown };
+type ApiResponse = { status?: unknown; media?: unknown; requestId?: unknown; error?: ApiError };
+
+function parseObject<T>(text: string): T | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === "object" ? (value as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Codes are documented in the actor's README (Tips and error handling).
+function classifyApiError(code: string): ErrorCode {
+  if (code === "MEDIA_NOT_AVAILABLE") return "NOT_FOUND";
+  if (code.startsWith("INVALID_")) return "INVALID_URL";
+  if (code === "UPSTREAM_RATE_LIMITED") return "RATE_LIMITED";
+  if (code === "UPSTREAM_TIMEOUT") return "TIMEOUT";
+  return "SERVER_ERROR";
+}
+
+function mediaType(fileType: string, url: URL, thumbnail: URL | null): MediaType {
+  if (fileType.startsWith("video/")) return "video";
+  if (fileType.startsWith("image/")) return "image";
+  if (/\.(mp4|mov|webm)$/i.test(url.pathname)) return "video";
+  if (/\.(jpe?g|png|webp|gif|avif|heic|heif)$/i.test(url.pathname)) return "image";
+  return thumbnail && thumbnail.href !== url.href ? "video" : "image";
+}
+
+function buildItems(media: unknown, slug: string): MediaItem[] {
+  if (!Array.isArray(media)) return [];
+
+  const usable = media
+    .filter((item): item is ApiMedia => Boolean(item) && typeof item === "object")
+    .map((item) => {
+      const url = toHttpsUrl(item.url);
+      if (!url) return null;
+      const fileType = typeof item.fileType === "string" ? item.fileType.toLowerCase() : "";
+      const thumbnail = toHttpsUrl(item.thumbnail);
+      const type = mediaType(fileType, url, thumbnail);
+      const ext = extensionForMime(fileType) ?? (type === "video" ? "mp4" : "jpg");
+      return { url, thumbnail: thumbnail ?? (type === "image" ? url : null), type, ext };
+    })
+    .filter((item) => item !== null)
+    .slice(0, MAX_ITEMS);
+
+  return usable.map(({ url, thumbnail, type, ext }, index) => {
+    const base = usable.length === 1 ? `dildown-${slug}` : `dildown-${slug}-${index + 1}`;
+    const name = `${base}.${ext}`;
+    const file = signMediaToken({ url: url.href, name, inline: false });
+    const thumb = thumbnail ? signMediaToken({ url: thumbnail.href, name: `${base}-preview.jpg`, inline: true }) : null;
+    return {
+      type,
+      name,
+      file: `/api/file?t=${file}`,
+      thumb: thumb ? `/api/file?t=${thumb}` : null,
+    };
+  });
+}
+
+export async function POST(request: Request) {
+  const body = await request.text().catch(() => "");
+  const input = body.length <= MAX_BODY_LENGTH ? parseObject<{ url?: unknown }>(body)?.url : undefined;
+  if (typeof input !== "string") return errorResponse("INVALID_URL");
+
+  const parsed = parseInstagramUrl(input);
+  if (!parsed.ok) return errorResponse(parsed.reason === "share" ? "SHARE_LINK" : "INVALID_URL");
+  const { slug, url } = parsed.link;
+
+  const token = process.env.APIFY_TOKEN;
+  if (!token) {
+    console.error("[media] APIFY_TOKEN is not set");
+    return errorResponse("SERVER_ERROR");
+  }
+
+  let apiStatus: number;
+  let data: ApiResponse | null;
+  try {
+    const res = await fetch(API_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
+    });
+    apiStatus = res.status;
+    data = parseObject<ApiResponse>(await res.text());
+  } catch (error) {
+    if (isTimeout(error)) {
+      console.error(`[media] API timed out after ${API_TIMEOUT_MS}ms`, { slug });
+      return errorResponse("TIMEOUT");
+    }
+    if (request.signal.aborted) return clientGone();
+    console.error("[media] API request failed", { slug, error });
+    return errorResponse("SERVER_ERROR");
+  }
+
+  if (apiStatus < 200 || apiStatus >= 300 || data?.status !== true) {
+    const code = typeof data?.error?.code === "string" ? data.error.code : "";
+    console.error("[media] API returned an error", { slug, status: apiStatus, error: data?.error ?? null });
+    return errorResponse(classifyApiError(code));
+  }
+
+  const items = buildItems(data.media, slug);
+  if (items.length === 0) {
+    console.error("[media] API returned no usable media", { slug, requestId: data.requestId });
+    return errorResponse("NO_MEDIA");
+  }
+
+  const response: MediaResponse = { items };
+  return Response.json(response, { headers: { "Cache-Control": "no-store" } });
+}

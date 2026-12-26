@@ -1,19 +1,23 @@
 export const ERRORS = {
   INVALID_URL: {
     status: 400,
-    message: "That doesn't look like a reel link. It should look like instagram.com/reel/…",
+    message: "That doesn't look like an Instagram post, reel or story link.",
   },
   SHARE_LINK: {
     status: 400,
-    message: "Share links can't be read here. Open the link in your browser, then copy the address with /reel/ in it.",
+    message: "Share links can't be read here. Open the link in your browser, then copy the full address from the address bar.",
   },
   NOT_FOUND: {
     status: 404,
-    message: "We couldn't find that reel. It might be private or deleted.",
+    message: "We couldn't get that. It might be private, deleted or an expired story.",
   },
-  NO_VIDEO: {
+  NO_MEDIA: {
     status: 422,
-    message: "That post doesn't have a video in it.",
+    message: "We couldn't find any photos or videos at that link.",
+  },
+  LINK_EXPIRED: {
+    status: 410,
+    message: "This download link has expired. Tap Download again to refresh it.",
   },
   RATE_LIMITED: {
     status: 429,

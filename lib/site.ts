@@ -6,5 +6,5 @@ export const siteUrl = new URL(productionHost ? `https://${productionHost}` : "h
 export const siteName = "DilDown";
 export const siteTitle = "DilDown - Reel Downloader by Ayuma Studio";
 export const siteDescription =
-  "Download public Instagram reels as MP4 videos. Paste a link and save the video. Free, with no sign-up.";
+  "Download photos and videos from public Instagram posts, reels and stories. Paste a link and save. Free, with no sign-up.";
 export const brandColor = "#FFFAF7";

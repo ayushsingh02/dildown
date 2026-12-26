@@ -1,36 +1,59 @@
 # DilDown
 
-Paste a public Instagram reel link and download the video as an MP4. Made by Ayuma Studio.
+Paste a public Instagram post, reel or story link and download the photos and videos. Made by Ayuma Studio.
 
 Built with Next.js 16 (App Router), TypeScript and Tailwind CSS. There is no database, login, ads or payments, and it runs on Vercel's free Hobby plan.
 
 DilDown is not affiliated with Instagram or Meta.
 
+## What it supports
+
+| Link                                                             | Result                                  |
+| ---------------------------------------------------------------- | --------------------------------------- |
+| `instagram.com/p/…`, `/reel/…`, `/reels/…`, `/tv/…`              | Post or reel                            |
+| `instagram.com/{username}/p/…` and `/{username}/reel/…`          | Same as above                           |
+| `instagram.com/stories/{username}/{story-id}/`                   | One story                               |
+| `instagram.com/stories/highlights/{id}/` and `instagram.com/s/…` | A highlight (usually several items)     |
+
+`instagram.com/share/…` links are rejected with a message asking for the full address. Private, deleted and expired content can't be downloaded.
+
+If a link has one photo or video, it downloads straight away. If it has several (a carousel or a highlight), DilDown shows them in a grid. Everything starts selected; tap to skip any, then one tap downloads the rest as separate files.
+
 ## How it works
 
-1. The browser checks the link, then sends `POST /api/download` with `{ "url": "..." }`.
-2. `app/api/download/route.ts` accepts only `instagram.com`, `www.instagram.com` and `m.instagram.com` links on `/reel/`, `/reels/`, `/p/` or `/{username}/reel/` paths. It pulls out the shortcode and rebuilds a clean Instagram URL, so the server never fetches a URL the user typed.
-3. The route calls the Snapinsta downloader API on Apify with `APIFY_TOKEN`, picks the first media item whose `fileType` contains `video`, and streams that video back as `dildown-{shortcode}.mp4` without holding it in memory.
-4. The browser turns the response into a blob and saves it.
+1. The browser checks the link and sends `POST /api/media` with `{ "url": "..." }`.
+2. `app/api/media/route.ts` validates the link again (only `instagram.com`, `www.instagram.com` and `m.instagram.com`), rebuilds a clean Instagram URL from its ID, and calls the [Snapinsta Instagram Downloader API](https://console.apify.com/actors/1WIXAz3cnrzAfwN6P/input) on Apify with `APIFY_TOKEN`.
+3. It answers with a list of items. Each item has a download link and a preview link on this site (`/api/file?t=…`). The `t` value holds the media URL Apify returned, signed with a key derived from `APIFY_TOKEN` and valid for one hour.
+4. `app/api/file/route.ts` checks the signature, fetches that media URL and streams it to the browser without holding it in memory. It never fetches a URL that wasn't signed by `/api/media`, and it only passes through real image and video types.
+5. The browser saves each file as `dildown-{id}.mp4` / `.jpg`, or `dildown-{id}-{n}.…` when there are several.
 
-Errors come back as JSON with a code and a message the page can show:
+Errors come back as JSON with a code and a message the page shows:
 
-| Code           | Status | When                                        |
-| -------------- | ------ | ------------------------------------------- |
-| `INVALID_URL`  | 400    | Not a supported Instagram link              |
-| `SHARE_LINK`   | 400    | An `instagram.com/share/...` link           |
-| `NOT_FOUND`    | 404    | The reel is private, deleted or missing     |
-| `NO_VIDEO`     | 422    | The post has no video                       |
-| `RATE_LIMITED` | 429    | The API is rate limiting us                 |
-| `TIMEOUT`      | 504    | The API took longer than 45 seconds         |
-| `SERVER_ERROR` | 500    | Missing token, API failure or a bad response |
+| Code           | Status | When                                                 |
+| -------------- | ------ | ---------------------------------------------------- |
+| `INVALID_URL`  | 400    | Not a supported Instagram link                       |
+| `SHARE_LINK`   | 400    | An `instagram.com/share/…` link                      |
+| `NOT_FOUND`    | 404    | Private, deleted or expired content                  |
+| `NO_MEDIA`     | 422    | No photos or videos came back                        |
+| `LINK_EXPIRED` | 410    | A download link is over an hour old, or the media host expired it |
+| `RATE_LIMITED` | 429    | The API is rate limiting requests                    |
+| `TIMEOUT`      | 504    | The API took longer than 45 seconds                  |
+| `SERVER_ERROR` | 500    | Missing token, Apify spending limit, or an upstream failure |
 
-Technical details are logged on the server only. The token never reaches the browser.
+Technical details are logged on the server only (search the Vercel logs for `[media]` and `[file]`). The token never reaches the browser.
+
+## Apify setup
+
+1. Open the actor: https://console.apify.com/actors/1WIXAz3cnrzAfwN6P/input
+2. In the Apify Console, open **Settings → API & Integrations** and copy your personal API token. This is your `APIFY_TOKEN`.
+3. Optional but sensible: set a monthly spending limit in your Apify billing settings. When it's reached, lookups fail with a server error instead of running up a bill.
+
+Cost: the actor charges per lookup. At the time of writing it's $0.0004 per request ($0.40 per 1,000 links), charged for successful lookups and for private or deleted content. Invalid links, timeouts and rate limits aren't charged. Previews and file downloads go straight to the media host and cost nothing on Apify. Check the actor's **Pricing** tab for the current price.
 
 ## Requirements
 
 - Node.js 22.18 or newer (Node 24 LTS recommended)
-- An Apify account and API token. In the Apify Console, open **Settings → API & Integrations** and copy your personal API token. Calls to the downloader API are billed to that Apify account.
+- An Apify token (see above)
 
 ## Local setup
 
@@ -39,26 +62,22 @@ npm install
 cp .env.example .env.local
 ```
 
-Open `.env.local` and paste your token:
-
-```bash
-APIFY_TOKEN=your_apify_token
-```
-
-Then start the dev server and open http://localhost:3000:
+Open `.env.local` and paste your token after `APIFY_TOKEN=`. Then:
 
 ```bash
 npm run dev
 ```
 
+Open http://localhost:3000.
+
 Other scripts:
 
-| Command             | What it does                                         |
-| ------------------- | ---------------------------------------------------- |
-| `npm run build`     | Production build                                     |
-| `npm start`         | Serve the production build                           |
-| `npm run lint`      | ESLint                                               |
-| `npm run typecheck` | TypeScript check                                     |
+| Command             | What it does                                           |
+| ------------------- | ------------------------------------------------------ |
+| `npm run build`     | Production build                                       |
+| `npm start`         | Serve the production build                             |
+| `npm run lint`      | ESLint                                                 |
+| `npm run typecheck` | TypeScript check                                       |
 | `npm run icons`     | Regenerate the favicon, app icons and Open Graph image |
 
 `.env.local` is ignored by Git. Never commit your token.
@@ -67,17 +86,22 @@ Other scripts:
 
 ```
 app/
-  api/download/route.ts   Download endpoint
+  api/media/route.ts      Looks up a link on Apify and returns signed item links
+  api/file/route.ts       Streams one signed file or preview
   layout.tsx              Metadata, font, footer
   page.tsx                Main screen and "How it works"
   manifest.ts             Web app manifest
   robots.ts, sitemap.ts
   icon.svg, favicon.ico, apple-icon.png, opengraph-image.png
 components/
-  downloader.tsx          Link form, states and file saving
+  downloader.tsx          Link form, states, downloading
+  media-grid.tsx          Selectable grid for posts with several items
   mascot.tsx              Heart mascot with idle, loading, success and error moods
 lib/
   instagram.ts            Link validation, shared by browser and server
+  media-token.ts          Signs and checks download links
+  media.ts                Shared media types and file extensions
+  api.ts                  Shared route helpers
   errors.ts               Error codes and messages
   mascot-art.ts           Mascot shapes and colors
   site.ts                 Site URL, title and description
@@ -89,8 +113,7 @@ If you change the mascot shapes in `lib/mascot-art.ts`, run `npm run icons` and 
 
 ## Push to GitHub
 
-1. Create an empty repository on GitHub (no README or .gitignore), for example `dildown`.
-2. From the project folder:
+The project lives at https://github.com/ayushsingh02/dildown. For a fresh copy elsewhere:
 
 ```bash
 git init
@@ -101,8 +124,6 @@ git remote add origin https://github.com/YOUR-USERNAME/dildown.git
 git push -u origin main
 ```
 
-If you use the GitHub CLI, `gh repo create dildown --private --source=. --push` does the same in one step.
-
 ## Deploy to Vercel
 
 1. Sign in at [vercel.com](https://vercel.com) and click **Add New → Project**.
@@ -110,7 +131,7 @@ If you use the GitHub CLI, `gh repo create dildown --private --source=. --push` 
 3. Under **Environment Variables**, add `APIFY_TOKEN` with your token.
 4. Click **Deploy**.
 
-If you add or change `APIFY_TOKEN` later, redeploy so the new value is used.
+If you add or change `APIFY_TOKEN` later, redeploy so the new value is used. Changing the token also invalidates any download links already handed out, which is harmless because they only last an hour.
 
 From the terminal instead:
 
@@ -122,19 +143,21 @@ npx vercel --prod
 
 Notes for the Hobby plan:
 
-- The download route sets `maxDuration = 60`. The API call has a 45-second timeout, and the video stream is stopped just before the 60-second limit.
-- Streamed responses aren't subject to Vercel's 4.5 MB response body limit, but the duration limit still applies. Very long videos on a slow connection can hit it.
-- Each download goes through your function, so video size counts toward your project's data transfer usage.
+- Both API routes set `maxDuration = 60`. The Apify call has a 45-second timeout, and file streams stop just before the 60-second limit.
+- Streamed responses aren't subject to Vercel's 4.5 MB response body limit, but the duration limit still applies.
+- Every preview and file passes through your functions, so media size counts toward your project's data transfer usage.
 - Canonical and Open Graph URLs use the production domain Vercel provides (`VERCEL_PROJECT_PRODUCTION_URL`). Locally they point to `http://localhost:3000`.
 
 ## Rate limiting with Vercel WAF
 
 Don't use in-memory rate limiting here. Serverless instances start and stop all the time and don't share memory, so an in-memory counter resets often and differs between instances. Use a Vercel WAF rule instead. It runs before your function, so blocked requests don't use function time or Apify credits.
 
+Put the rule on `/api/media`, since that's the route that costs money. Leave `/api/file` alone: one carousel can make a dozen preview and file requests.
+
 1. Open your project on Vercel and click **Firewall** in the sidebar.
 2. Click **Configure** (top right), then **+ New Rule**.
-3. Name it, for example `Limit downloads`.
-4. Under **If**, add the condition **Request Path** · **Equals** · `/api/download`.
+3. Name it, for example `Limit lookups`.
+4. Under **If**, add the condition **Request Path** · **Equals** · `/api/media`.
 5. Under **Then**, choose **Rate Limit**. The first time, review the pricing dialog and click **Continue**.
 6. Set:
    - **Algorithm:** Fixed Window
@@ -146,10 +169,18 @@ Don't use in-memory rate limiting here. Serverless instances start and stop all 
 
 The page already handles a WAF 429: it shows "Too many downloads right now. Wait a minute and try again."
 
-To test the rule without blocking anyone, set the follow-up action to **Log** first. Check the Firewall overview for a few days, then switch it to 429.
+To test the rule without blocking anyone, set the follow-up action to **Log** first, watch the Firewall overview for a few days, then switch it to 429.
 
 Hobby plan limits for WAF rate limiting, per Vercel's docs as of November 2026: one rate-limit rule per project (it counts toward the three custom rules), fixed window only, IP or JA4 digest keys, windows from 10 seconds to 10 minutes, and 1,000,000 allowed requests included. Check [Vercel's rate limiting docs](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) for current limits.
 
+## Saving several files
+
+Browsers treat several downloads in a row differently:
+
+- Chrome and Edge ask once whether the site may download multiple files. The page reminds users to allow it.
+- Firefox and desktop Safari save them one after another.
+- On iPhone, Safari may ask to confirm each file.
+
 ## Legal
 
-Only download videos you own or have permission to use. DilDown doesn't store videos. Each one is streamed straight from the source to your browser.
+Only download content you own or have permission to use. DilDown doesn't store anything. Each file is streamed from the media host straight to your browser.

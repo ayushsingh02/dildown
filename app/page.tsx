@@ -1,6 +1,10 @@
 import { Downloader } from "@/components/downloader";
 
-const STEPS = ["Copy the link to a public reel.", "Paste it above and tap Download.", "The MP4 saves to your device."];
+const STEPS = [
+  "Copy the link to a public post, reel or story.",
+  "Paste it above and tap Download.",
+  "If there are several photos or videos, pick the ones you want.",
+];
 
 export default function Home() {
   return (
