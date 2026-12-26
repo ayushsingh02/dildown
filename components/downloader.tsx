@@ -5,9 +5,10 @@ import { HeartLoader } from "@/components/heart-loader";
 import { Mascot, type MascotMood } from "@/components/mascot";
 import { MediaGrid } from "@/components/media-grid";
 import { MediaPreview } from "@/components/media-preview";
-import { ERRORS, type ErrorBody } from "@/lib/errors";
+import { ERRORS } from "@/lib/errors";
 import { parseInstagramUrl } from "@/lib/instagram";
 import type { MediaItem, MediaResponse } from "@/lib/media";
+import { fetchFile, prefersShareSheet, readErrorMessage, SaveError, startDownload } from "@/lib/save";
 
 type Phase = "idle" | "loading" | "ready" | "error";
 
@@ -17,6 +18,11 @@ const COPY = {
   readyMany: (count: number) => `Found ${count} items. Tap any you want to skip.`,
   startedOne: "Downloading. Check your browser's downloads.",
   startedMany: (count: number) => `Started ${count} downloads. If your browser asks, allow multiple downloads.`,
+  preparing: "Getting it ready…",
+  saved: "Done.",
+  tapToSave: "Ready. Tap Download to save it.",
+  shareFailed: "Couldn't open the save options. Please try again.",
+  interrupted: "The download stopped partway. Please try again.",
   offline: "Couldn't connect. Check your internet and try again.",
   clipboardBlocked: "Couldn't read your clipboard. Paste the link into the box instead.",
   clipboardEmpty: "Your clipboard is empty. Copy a link first.",
@@ -31,25 +37,6 @@ const SAVE_GAP_MS = 500;
 const FRESH_FOR_MS = 40 * 60_000;
 
 const lookups = new Map<string, { items: MediaItem[]; at: number }>();
-
-async function readErrorMessage(res: Response) {
-  const data = (await res.json().catch(() => null)) as Partial<ErrorBody> | null;
-  if (data?.error?.message) return data.error.message;
-  // Responses that never reached a route, such as a Vercel WAF block or a platform timeout, carry no JSON.
-  if (res.status === 429) return ERRORS.RATE_LIMITED.message;
-  if (res.status === 504) return ERRORS.TIMEOUT.message;
-  return ERRORS.SERVER_ERROR.message;
-}
-
-// The file route sends the file as an attachment, so the browser's own download manager streams it to disk.
-function startDownload(href: string) {
-  const link = document.createElement("a");
-  link.href = href;
-  link.download = "";
-  document.body.append(link);
-  link.click();
-  link.remove();
-}
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -66,6 +53,12 @@ export function Downloader() {
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const requestRef = useRef<AbortController>(null);
   const pastedRef = useRef(false);
+  // Files read into memory for the share sheet, keyed by their download link.
+  const filesRef = useRef(new Map<string, Promise<File>>());
+  const readyFilesRef = useRef(new Map<string, File>());
+  const progressRef = useRef(new Map<string, [loaded: number, total: number]>());
+  const prepareRef = useRef<AbortController>(null);
+  const [percent, setPercent] = useState(0);
   const inputId = useId();
   const messageId = useId();
 
@@ -73,9 +66,65 @@ export function Downloader() {
     () => () => {
       clearTimeout(timerRef.current);
       requestRef.current?.abort();
+      prepareRef.current?.abort();
     },
     [],
   );
+
+  function prepare(list: MediaItem[]) {
+    prepareRef.current ??= new AbortController();
+    const { signal } = prepareRef.current;
+    const report = () => {
+      let loaded = 0;
+      let total = 0;
+      for (const item of list) {
+        const [done, size] = progressRef.current.get(item.file) ?? [0, 0];
+        loaded += done;
+        total += size || done;
+      }
+      setPercent(total ? Math.floor((loaded / total) * 100) : 0);
+    };
+
+    return Promise.all(
+      list.map((item) => {
+        let job = filesRef.current.get(item.file);
+        if (!job) {
+          job = fetchFile(item, signal, (loaded, total) => {
+            progressRef.current.set(item.file, [loaded, total]);
+            report();
+          }).then((file) => {
+            readyFilesRef.current.set(item.file, file);
+            return file;
+          });
+          // A failed read can be retried on the next tap.
+          job.catch(() => filesRef.current.delete(item.file));
+          filesRef.current.set(item.file, job);
+        }
+        return job;
+      }),
+    );
+  }
+
+  function forgetFiles() {
+    prepareRef.current?.abort();
+    prepareRef.current = null;
+    filesRef.current.clear();
+    readyFilesRef.current.clear();
+    progressRef.current.clear();
+  }
+
+  async function share(files: File[]) {
+    try {
+      await navigator.share({ files });
+      show({ phase: "ready", mood: "success", message: COPY.saved });
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : "";
+      if (name === "AbortError") show({ phase: "ready" });
+      // The tap only counts for a few seconds, so a long read can need a second tap.
+      else if (name === "NotAllowedError") show({ phase: "ready", message: COPY.tapToSave });
+      else show({ phase: "ready", mood: "error", message: COPY.shareFailed });
+    }
+  }
 
   function show(next: { phase: Phase; mood?: MascotMood; message?: string; invalid?: boolean }) {
     setPhase(next.phase);
@@ -88,6 +137,8 @@ export function Downloader() {
     setItems(list);
     setSelected(new Set(list.map((_, index) => index)));
     show({ phase: "ready", message: list.length > 1 ? COPY.readyMany(list.length) : COPY.readyOne });
+    // Start reading a single file early so one tap can open the share sheet.
+    if (list.length === 1 && prefersShareSheet()) prepare(list).catch(() => {});
   }
 
   function fail(text: string, badInput = false) {
@@ -136,6 +187,7 @@ export function Downloader() {
   function check(value: string, delay: number) {
     clearTimeout(timerRef.current);
     requestRef.current?.abort();
+    forgetFiles();
     setItems(null);
     show({ phase: "idle" });
 
@@ -206,15 +258,50 @@ export function Downloader() {
     }
 
     const chosen = new Set(selected);
+    if (prefersShareSheet()) {
+      // share() must run before any await, while the tap still counts.
+      const ready = items.filter((_, index) => chosen.has(index)).map((item) => readyFilesRef.current.get(item.file));
+      if (ready.every((file) => file !== undefined)) {
+        await share(ready);
+        return;
+      }
+    }
+
     const cached = lookups.get(link);
     const list = cached && Date.now() - cached.at < FRESH_FOR_MS ? items : await lookup(link);
-    if (list) await save(list.filter((_, index) => chosen.has(index)));
+    if (!list) return;
+    const picked = list.filter((_, index) => chosen.has(index));
+    if (prefersShareSheet()) {
+      await prepareAndShare(link, picked);
+    } else {
+      await save(picked);
+    }
+  }
+
+  async function prepareAndShare(link: string, list: MediaItem[]) {
+    setSaving(true);
+    setPercent(0);
+    show({ phase: "ready", message: COPY.preparing });
+    let files: File[];
+    try {
+      files = await prepare(list);
+    } catch (error) {
+      setSaving(false);
+      // The next tap looks the link up again, which also replaces an expired download link.
+      lookups.delete(link);
+      show({ phase: "ready", mood: "error", message: error instanceof SaveError ? error.message : COPY.interrupted });
+      return;
+    }
+    setSaving(false);
+    await share(files);
   }
 
   const ready = phase === "ready" && items !== null && selected.size > 0;
   const canSubmit = !saving && (ready || phase === "error");
   const buttonLabel = saving
-    ? "Starting…"
+    ? prefersShareSheet()
+      ? `Preparing… ${percent}%`
+      : "Starting…"
     : phase === "error"
       ? "Try again"
       : items && items.length > 1 && selected.size > 0
@@ -298,7 +385,10 @@ export function Downloader() {
 
         <p id={messageId} role="status" className="text-sm text-pretty">
           {message && (
-            <span key={message} className="mt-4 inline-block motion-safe:animate-fade-in">
+            <span
+              key={message}
+              className={`mt-4 inline-block motion-safe:animate-fade-in ${mood === "error" ? "font-semibold text-red-600" : ""}`}
+            >
               {message}
             </span>
           )}

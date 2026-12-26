@@ -180,7 +180,7 @@ Browsers treat several downloads in a row differently:
 
 - Chrome and Edge ask once whether the site may download multiple files. The page reminds users to allow it.
 - Firefox and desktop Safari save them one after another.
-- On iPhone, Safari may ask to confirm each file.
+- On iPhone and iPad, Download opens the share sheet instead, so "Save Video" or "Save Image" puts the file straight into Photos. A plain download there can't reach Photos, and in a home-screen web app it opens a file viewer with no way back. A single item starts loading as soon as its preview shows, so one tap is usually enough; if a slow load outlasts the tap, the page asks for a second tap.
 
 ## Legal
 
