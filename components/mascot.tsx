@@ -44,6 +44,8 @@ export function Mascot({ mood = "idle", size = 120, className, label }: MascotPr
       width={size}
       height={size}
       className={className}
+      // The wiggle turns the tile inside the SVG, so its corners pass the edges.
+      overflow="visible"
       role={label ? "img" : undefined}
       aria-label={label || undefined}
       aria-hidden={label ? undefined : true}

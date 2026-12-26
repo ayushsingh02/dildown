@@ -36,6 +36,23 @@ const SAVE_GAP_MS = 500;
 // Download links are signed for an hour; anything older than this is looked up again first.
 const FRESH_FOR_MS = 40 * 60_000;
 
+const ICON_BUTTON =
+  "grid size-11 shrink-0 place-items-center rounded-xl border-2 border-ink bg-cream text-ink transition-transform hover:-rotate-2 active:scale-95 disabled:opacity-50";
+const ICON_STROKE = {
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 2.4,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+  "aria-hidden": true,
+} as const;
+
+const MESSAGE_TONE: Record<MascotMood, string> = {
+  idle: "",
+  success: "font-semibold text-green-700",
+  error: "font-semibold text-red-600",
+};
+
 const lookups = new Map<string, { items: MediaItem[]; at: number }>();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -351,13 +368,34 @@ export function Downloader() {
             aria-describedby={messageId}
             className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-medium text-ink outline-none placeholder:text-muted"
           />
+          {url && !saving && (
+            <button
+              type="button"
+              onClick={() => {
+                updateUrl("");
+                inputRef.current?.focus();
+              }}
+              aria-label="Clear link"
+              className={ICON_BUTTON}
+            >
+              <svg viewBox="0 0 24 24" className="size-5" {...ICON_STROKE}>
+                <path d="M7 7l10 10M17 7 7 17" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onClick={handlePaste}
             disabled={saving}
-            className="h-11 shrink-0 rounded-xl border-2 border-ink bg-cream px-3.5 text-sm font-bold text-ink transition-transform hover:-rotate-2 active:scale-95 disabled:opacity-50"
+            aria-label="Paste link"
+            title="Paste"
+            className={ICON_BUTTON}
           >
-            Paste
+            <svg viewBox="0 0 24 24" className="size-5" {...ICON_STROKE}>
+              <path d="M9 4H7.5A2.5 2.5 0 0 0 5 6.5v12A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5v-12A2.5 2.5 0 0 0 16.5 4H15" />
+              <rect x="9" y="2.5" width="6" height="4" rx="1.2" />
+              <path d="M9 12h6M9 16h4" />
+            </svg>
           </button>
         </div>
 
@@ -387,7 +425,7 @@ export function Downloader() {
           {message && (
             <span
               key={message}
-              className={`mt-4 inline-block motion-safe:animate-fade-in ${mood === "error" ? "font-semibold text-red-600" : ""}`}
+              className={`mt-4 inline-block motion-safe:animate-fade-in ${MESSAGE_TONE[mood]}`}
             >
               {message}
             </span>

@@ -37,9 +37,9 @@ function highlightSlug(encoded: string) {
   try {
     const decoded = atob(encoded.replace(/-/g, "+").replace(/_/g, "/"));
     const id = /^highlight:(\d{5,30})$/.exec(decoded)?.[1];
-    return id ? `highlight-${id}` : "highlight";
+    return `highlight-${id ?? encoded}`;
   } catch {
-    return "highlight";
+    return `highlight-${encoded}`;
   }
 }
 

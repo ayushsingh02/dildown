@@ -25,7 +25,7 @@ Pasting a link looks it up straight away. A single photo or video shows as a pre
 2. `app/api/media/route.ts` validates the link again (only `instagram.com`, `www.instagram.com` and `m.instagram.com`), rebuilds a clean Instagram URL from its ID, and calls the [Snapinsta Instagram Downloader API](https://console.apify.com/actors/1WIXAz3cnrzAfwN6P/input) on Apify with `APIFY_TOKEN`.
 3. It answers with a list of items and keeps the answer for 10 minutes, so a repeat lookup of the same link skips Apify. Each item has a download link and a preview link on this site (`/api/file?t=…`). The `t` value holds the media URL Apify returned, signed with a key derived from `APIFY_TOKEN` and valid for one hour.
 4. `app/api/file/route.ts` checks the signature, fetches that media URL and streams it to the browser without holding it in memory. It never fetches a URL that wasn't signed by `/api/media`, and it only passes through real image and video types.
-5. Download opens each file link, so the browser's own download manager saves it with a progress bar. Files are named `dildown-{id}.mp4` / `.jpg`, or `dildown-{id}-{n}.…` when there are several; the extension follows the real file type.
+5. Download opens each file link, so the browser's own download manager saves it with a progress bar. Files are named `insta_reel_{id}`, `insta_img_{id}` or `insta_story_{id}`, where `{id}` is the last four characters of the post or story ID. When there are several items, a number is added (`insta_img_hzti_2.jpg`). The extension follows the real file type.
 
 Errors come back as JSON with a code and a message the page shows:
 

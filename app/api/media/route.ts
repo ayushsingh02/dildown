@@ -1,6 +1,6 @@
 import { clientGone, errorResponse, isTimeout, toHttpsUrl } from "@/lib/api";
 import type { ErrorCode } from "@/lib/errors";
-import { parseInstagramUrl } from "@/lib/instagram";
+import { parseInstagramUrl, type InstagramLink } from "@/lib/instagram";
 import { extensionForMime, type MediaItem, type MediaResponse, type MediaType } from "@/lib/media";
 import { signMediaToken } from "@/lib/media-token";
 
@@ -61,7 +61,14 @@ function mediaType(fileType: string, url: URL, thumbnail: URL | null): MediaType
   return thumbnail && thumbnail.href !== url.href ? "video" : "image";
 }
 
-function buildItems(media: unknown, slug: string): MediaItem[] {
+const NAME_PREFIX = { story: "insta_story", image: "insta_img", video: "insta_reel" } as const;
+
+// The last four letters or digits of the link's ID tell files apart while keeping names short.
+function shortId(slug: string) {
+  return slug.replace(/[^A-Za-z0-9]/g, "").slice(-4);
+}
+
+function buildItems(media: unknown, { kind, slug }: InstagramLink): MediaItem[] {
   if (!Array.isArray(media)) return [];
 
   const usable = media
@@ -79,10 +86,11 @@ function buildItems(media: unknown, slug: string): MediaItem[] {
     .slice(0, MAX_ITEMS);
 
   return usable.map(({ url, thumbnail, type, ext }, index) => {
-    const base = usable.length === 1 ? `dildown-${slug}` : `dildown-${slug}-${index + 1}`;
+    const prefix = NAME_PREFIX[kind === "post" ? type : "story"];
+    const base = [prefix, shortId(slug), usable.length > 1 && index + 1].filter(Boolean).join("_");
     const name = `${base}.${ext}`;
     const file = signMediaToken({ url: url.href, name, inline: false });
-    const thumb = thumbnail ? signMediaToken({ url: thumbnail.href, name: `${base}-preview.jpg`, inline: true }) : null;
+    const thumb = thumbnail ? signMediaToken({ url: thumbnail.href, name: `${base}_preview.jpg`, inline: true }) : null;
     return {
       type,
       name,
@@ -137,7 +145,7 @@ export async function POST(request: Request) {
     return errorResponse(classifyApiError(code));
   }
 
-  const items = buildItems(data.media, slug);
+  const items = buildItems(data.media, parsed.link);
   if (items.length === 0) {
     console.error("[media] API returned no usable media", { slug, requestId: data.requestId });
     return errorResponse("NO_MEDIA");
